@@ -1,6 +1,9 @@
 import sqlite3
 
-DATABASE_PATH = "database/detections.db"
+from pathlib import Path
+
+# Base créée par monitoring/subscriber.py
+DATABASE_PATH = Path(__file__).resolve().parent.parent / "database" / "examguard.db"
 
 with sqlite3.connect(DATABASE_PATH) as connection:
     columns = connection.execute(

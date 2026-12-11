@@ -1,0 +1,7 @@
+ultralytics>=8.3
+opencv-python
+paho-mqtt>=2.0
+python-dotenv
+amqtt
+flask
+requests
