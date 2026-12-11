@@ -1,0 +1,24 @@
+# Python environments
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Private configuration
+.env
+.env.*
+
+# SQLite databases
+*.db
+*.db-wal
+*.db-shm
+
+# Camera captures
+captures/
+screenshots/
+
+# YOLO models
+*.pt
+runs/
