@@ -1,33 +1,25 @@
 import json
 import os
 import sqlite3
+import sys
+from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
 
 # ==========================================
-# 1. CONFIGURATION MQTT
+# 1-2. CONFIGURATION (fichier .env, voir config.py)
 # ==========================================
 
-# Adresse du broker HiveMQ
-MQTT_HOST = "localhost"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from config import (  # noqa: E402
+    MQTT_HOST, MQTT_PORT, MQTT_ALERT_TOPIC as MQTT_TOPIC,
+    DATABASE_PATH, make_mqtt_client,
+)
 
-# Port MQTT
-MQTT_PORT = 1883
+from supabase_sync import send_alert  # noqa: E402
 
-# Topic utilisé par ExamGuard
-MQTT_TOPIC = "mp2l/helmi/examguard/alert"
-
-
-# ==========================================
-# 2. CONFIGURATION SQLITE
-# ==========================================
-
-# Dossier contenant la base de données
-DATABASE_DIRECTORY = "database"
-
-# Nouvelle base spécifique à ExamGuard
-DATABASE_PATH = "database/examguard.db"
+DATABASE_DIRECTORY = DATABASE_PATH.parent
 
 
 # ==========================================
@@ -247,6 +239,10 @@ def on_message(client, userdata, message):
             message.qos
         )
 
+        # Copie en ligne (si Supabase est configuré)
+        if saved:
+            send_alert(data)
+
         # Récupération du chemin de capture
         capture_path = data.get(
             "capture_path",
@@ -359,10 +355,7 @@ def on_message(client, userdata, message):
 initialize_database()
 
 # Création du client MQTT
-client = mqtt.Client(
-    callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-    client_id="examguard-monitoring-helmi"
-)
+client = make_mqtt_client("examguard-monitoring")
 
 # Association des callbacks
 client.on_connect = on_connect

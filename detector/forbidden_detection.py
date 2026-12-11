@@ -1,6 +1,10 @@
+import argparse
+import sys
 import cv2
 import time
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from pathlib import Path
 from datetime import datetime
@@ -9,59 +13,28 @@ import paho.mqtt.client as mqtt
 
 
 # ==========================================
-# 1. CONFIGURATION MQTT
+# 1-3. CONFIGURATION (fichier .env, voir config.py)
 # ==========================================
 
-# Adresse du broker HiveMQ local
-MQTT_HOST = "localhost"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from config import (  # noqa: E402
+    MQTT_HOST, MQTT_PORT, MQTT_ALERT_TOPIC, MQTT_STATUS_TOPIC,
+    MODEL_PATH, FORBIDDEN_OBJECTS, CONFIDENCE_THRESHOLD, ALERT_DELAY,
+    CAPTURES_DIRECTORY, DEVICE_ID, LOCATION, make_mqtt_client,
+)
 
-# Port standard MQTT
-MQTT_PORT = 1883
-
-# Topic pour publier les alertes
-MQTT_ALERT_TOPIC = "mp2l/helmi/examguard/alert"
-
-# Topic pour publier l'état du système
-MQTT_STATUS_TOPIC = "mp2l/helmi/examguard/status"
-
-
-# ==========================================
-# 2. CONFIGURATION DU MODELE YOLO
-# ==========================================
-
-# Modèle Deep Learning pré-entraîné
-MODEL_PATH = "yolo11n.pt"
-
-# Objets non autorisés dans la salle d'examen
-FORBIDDEN_OBJECTS = {
-    "cell phone",
-    "laptop",
-    "book",
-    "backpack"
-}
-
-# Seuil minimal de confiance
-CONFIDENCE_THRESHOLD = 0.35
-
-# Délai entre deux alertes du même type
-ALERT_DELAY = 5
+# Source vidéo : webcam (index), fichier vidéo ou image
+parser = argparse.ArgumentParser(description="ExamGuard IoT - détecteur")
+parser.add_argument("--camera", type=int, default=0, help="index webcam (défaut 0)")
+parser.add_argument("--source", help="image ou vidéo à analyser au lieu de la webcam")
+parser.add_argument("--show", action="store_true", help="afficher aussi une fenêtre OpenCV (q pour quitter)")
+parser.add_argument("--stream-port", type=int, default=8081, help="port du flux MJPEG (défaut 8081)")
+args = parser.parse_args()
 
 # Historique des dernières alertes
 last_alert_times = {}
 
-
-# ==========================================
-# 3. DOSSIER DES CAPTURES
-# ==========================================
-
-# Dossier spécifique au projet ExamGuard
-CAPTURES_DIRECTORY = Path("captures/examguard")
-
-# Création automatique du dossier
-CAPTURES_DIRECTORY.mkdir(
-    parents=True,
-    exist_ok=True
-)
+CAPTURES_DIRECTORY.mkdir(parents=True, exist_ok=True)
 
 
 # ==========================================
@@ -86,7 +59,7 @@ def on_connect(
 
         # Message indiquant que le système est actif
         status_message = {
-            "device_id": "pc-helmi",
+            "device_id": DEVICE_ID,
             "system": "ExamGuard IoT",
             "status": "online",
             "timestamp": datetime.now().isoformat()
@@ -130,12 +103,12 @@ def publish_alert(
 
     # Création du message JSON
     message = {
-        "device_id": "pc-helmi",
+        "device_id": DEVICE_ID,
         "system": "ExamGuard IoT",
         "event": "unauthorized_object",
         "object": object_name,
         "confidence": round(confidence, 2),
-        "location": "salle_examen",
+        "location": LOCATION,
         "capture_path": capture_path,
         "timestamp": datetime.now().isoformat()
     }
@@ -250,14 +223,64 @@ def alert_allowed(object_name):
 
 
 # ==========================================
+# 7b. FLUX VIDEO MJPEG (pour le site web)
+# ==========================================
+
+_frame_lock = threading.Lock()
+_latest_jpeg = None
+STREAM_FPS = 15
+
+
+def publish_frame(frame):
+    """Encode la dernière image annotée en JPEG pour le flux web."""
+    global _latest_jpeg
+    ok, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    if ok:
+        with _frame_lock:
+            _latest_jpeg = buffer.tobytes()
+
+
+class StreamHandler(BaseHTTPRequestHandler):
+
+    def do_GET(self):
+        if self.path.split("?")[0] != "/stream":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        try:
+            while True:
+                with _frame_lock:
+                    jpeg = _latest_jpeg
+                if jpeg is not None:
+                    self.wfile.write(
+                        b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                        + str(len(jpeg)).encode() + b"\r\n\r\n" + jpeg + b"\r\n"
+                    )
+                time.sleep(1.0 / STREAM_FPS)
+        except (BrokenPipeError, ConnectionError, OSError):
+            pass
+
+    def log_message(self, *a):
+        pass
+
+
+def start_stream_server(port):
+    server = ThreadingHTTPServer(("0.0.0.0", port), StreamHandler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+# ==========================================
 # 8. INITIALISATION DU CLIENT MQTT
 # ==========================================
 
 # Création du publisher MQTT
-mqtt_client = mqtt.Client(
-    callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-    client_id="examguard-detector-helmi"
-)
+mqtt_client = make_mqtt_client("examguard-detector")
 
 # Association de la fonction de connexion
 mqtt_client.on_connect = on_connect
@@ -283,7 +306,7 @@ except ConnectionRefusedError:
     )
 
     print(
-        "Exécute : docker start hivemq-ce"
+        "Lance le broker : scripts\\2_START_DEMO.ps1 (ou docker start hivemq-ce)"
     )
 
     raise SystemExit
@@ -309,17 +332,33 @@ mqtt_client.loop_start()
 # Chargement du modèle YOLO11n
 model = YOLO(MODEL_PATH)
 
+# Vérifie que le modèle connaît bien les objets surveillés
+known = FORBIDDEN_OBJECTS & set(model.names.values())
+if known != FORBIDDEN_OBJECTS:
+    print("ATTENTION : classes absentes du modèle :", FORBIDDEN_OBJECTS - known)
+    print("Classes du modèle :", sorted(model.names.values()))
+
 # Ouverture de la webcam du PC
-camera = cv2.VideoCapture(
-    0,
-    cv2.CAP_DSHOW
-)
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
+still_image = None
+
+if args.source and Path(args.source).suffix.lower() in IMAGE_EXTENSIONS:
+    # Image fixe : on la ré-analyse en boucle (démo sans webcam)
+    still_image = cv2.imread(args.source)
+    if still_image is None:
+        print("ERREUR : image illisible :", args.source)
+        raise SystemExit
+    camera = None
+elif args.source:
+    camera = cv2.VideoCapture(args.source)
+else:
+    camera = cv2.VideoCapture(args.camera, cv2.CAP_DSHOW)
 
 # Vérification de la caméra
-if not camera.isOpened():
+if camera is not None and not camera.isOpened():
 
     print(
-        "ERREUR : caméra introuvable"
+        "ERREUR : caméra / vidéo introuvable"
     )
 
     mqtt_client.disconnect()
@@ -333,14 +372,17 @@ print("       EXAMGUARD IoT")
 print("================================")
 
 print("Système de surveillance des examens")
+print("Modele :", MODEL_PATH)
 print("Objets non autorisés :", FORBIDDEN_OBJECTS)
 print("Topic MQTT :", MQTT_ALERT_TOPIC)
 print("Dossier des captures :", CAPTURES_DIRECTORY)
 
-print(
-    "Clique dans la fenêtre vidéo "
-    "et appuie sur q pour quitter."
-)
+stream_server = start_stream_server(args.stream_port)
+print(f"Flux vidéo : http://127.0.0.1:{args.stream_port}/stream")
+if args.show:
+    print("Clique dans la fenêtre vidéo et appuie sur q pour quitter.")
+else:
+    print("Ctrl+C pour arrêter.")
 
 
 # ==========================================
@@ -352,12 +394,15 @@ try:
     while True:
 
         # Lecture d'une image depuis la webcam
-        success, frame = camera.read()
+        if still_image is not None:
+            success, frame = True, still_image.copy()
+        else:
+            success, frame = camera.read()
 
         if not success:
 
             print(
-                "Impossible de lire la caméra."
+                "Fin de la vidéo / impossible de lire la caméra."
             )
 
             break
@@ -443,15 +488,31 @@ try:
                         capture_path
                     )
 
-        # Affichage du flux vidéo
-        cv2.imshow(
-            "ExamGuard IoT - Surveillance examen",
-            frame
+        # Bandeau "surveillance active" + heure (preuve que le flux est en direct)
+        cv2.putText(
+            frame,
+            "ExamGuard - surveillance active  "
+            + datetime.now().strftime("%d/%m/%Y %H:%M:%S"),
+            (10, 25),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            (0, 200, 0),
+            2
         )
 
-        # Arrêt avec la touche q
-        if cv2.waitKey(1) & 0xFF == ord("q"):
-            break
+        # Mise à disposition de l'image pour le flux web
+        publish_frame(frame)
+
+        if args.show:
+            cv2.imshow(
+                "ExamGuard IoT - Surveillance examen",
+                frame
+            )
+            # Arrêt avec la touche q
+            if cv2.waitKey(1) & 0xFF == ord("q"):
+                break
+        elif still_image is not None:
+            time.sleep(0.1)  # image fixe : évite de saturer le CPU
 
 
 except KeyboardInterrupt:
@@ -469,7 +530,7 @@ finally:
 
     # Message indiquant l'arrêt du système
     offline_message = {
-        "device_id": "pc-helmi",
+        "device_id": DEVICE_ID,
         "system": "ExamGuard IoT",
         "status": "offline",
         "timestamp": datetime.now().isoformat()
@@ -487,10 +548,12 @@ finally:
     time.sleep(0.5)
 
     # Libération de la caméra
-    camera.release()
+    if camera is not None:
+        camera.release()
 
     # Fermeture des fenêtres OpenCV
-    cv2.destroyAllWindows()
+    if args.show:
+        cv2.destroyAllWindows()
 
     # Déconnexion MQTT
     mqtt_client.disconnect()

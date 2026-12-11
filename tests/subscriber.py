@@ -1,14 +1,13 @@
 import os
-from dotenv import load_dotenv
+import sys
+from pathlib import Path
+
 import paho.mqtt.client as mqtt
 
-load_dotenv()
-
-HOST = os.getenv("MQTT_HOST", "localhost")
-PORT = int(os.getenv("MQTT_PORT", "1883"))
-TOPIC = os.getenv(
-    "MQTT_ALERT_TOPIC",
-    "mp2l/helmi/smartguard/alert"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from config import (  # noqa: E402
+    MQTT_HOST as HOST, MQTT_PORT as PORT, MQTT_ALERT_TOPIC as TOPIC,
+    DEVICE_ID, LOCATION, make_mqtt_client,
 )
 
 
@@ -34,10 +33,7 @@ def on_message(client, userdata, message):
     print("=============================")
 
 
-client = mqtt.Client(
-    callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-    client_id="smartguard-subscriber-helmi"
-)
+client = make_mqtt_client("examguard-test-subscriber")
 
 client.on_connect = on_connect
 client.on_message = on_message

@@ -2,31 +2,28 @@ import os
 import json
 from datetime import datetime
 
-from dotenv import load_dotenv
+import sys
+from pathlib import Path
+
 import paho.mqtt.client as mqtt
 
-load_dotenv()
-
-HOST = os.getenv("MQTT_HOST", "localhost")
-PORT = int(os.getenv("MQTT_PORT", "1883"))
-TOPIC = os.getenv(
-    "MQTT_ALERT_TOPIC",
-    "mp2l/helmi/smartguard/alert"
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from config import (  # noqa: E402
+    MQTT_HOST as HOST, MQTT_PORT as PORT, MQTT_ALERT_TOPIC as TOPIC,
+    DEVICE_ID, LOCATION, make_mqtt_client,
 )
 
 message = {
-    "device_id": "pc-helmi",
-    "event": "forbidden_object",
-    "object": "bottle",
+    "device_id": DEVICE_ID,
+    "system": "ExamGuard IoT",
+    "event": "unauthorized_object",
+    "object": sys.argv[1] if len(sys.argv) > 1 else "cell phone",
     "confidence": 0.82,
-    "location": "salle_mp2l",
+    "location": LOCATION,
     "timestamp": datetime.now().isoformat()
 }
 
-client = mqtt.Client(
-    callback_api_version=mqtt.CallbackAPIVersion.VERSION2,
-    client_id="smartguard-publisher-helmi"
-)
+client = make_mqtt_client("examguard-test-publisher")
 
 print(f"Connexion à {HOST}:{PORT}")
 

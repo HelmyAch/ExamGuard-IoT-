@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ExamGuard IoT - Surveillance</title>
+<style>
+  :root {
+    --bg: #f3f5f9; --card: #ffffff; --ink: #1c2434; --muted: #6b7587;
+    --line: #e2e6ee; --accent: #2554d6; --green: #1e9e57; --red: #d93a3a; --grey: #8b94a5;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  header { background: var(--card); border-bottom: 1px solid var(--line);
+    padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: .2px; }
+  header h1 small { color: var(--muted); font-weight: 500; font-size: 14px; margin-left: 8px; }
+  .tools { display: flex; align-items: center; gap: 10px; }
+  .btn { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px;
+    padding: 7px 12px; font-size: 14px; cursor: pointer; }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.on { background: var(--green); border-color: var(--green); color: #fff; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px;
+    border-radius: 999px; font-size: 14px; font-weight: 600; color: #fff; background: var(--grey); }
+  .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #fff; opacity: .9; }
+  .pill.online { background: var(--green); }
+  .pill.offline { background: var(--red); }
+  main { max-width: 1280px; margin: 0 auto; padding: 18px 16px 40px; }
+  .layout { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); gap: 18px; align-items: start; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 18px; }
+  .panel h2 { margin: 0 0 12px; font-size: 16px; }
+  .video { position: relative; background: #0e1320; border-radius: 10px; overflow: hidden;
+    aspect-ratio: 16 / 9; border: 1px solid var(--line); }
+  .video img#cam { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .video img#cam.hidden { display: none; }
+  .offline-box { position: absolute; inset: 0; display: none; align-items: center; justify-content: center;
+    color: #c5ccdb; font-size: 20px; font-weight: 600; }
+  .offline-box.show { display: flex; }
+  .banner { position: absolute; left: 0; right: 0; top: 0; background: var(--red); color: #fff;
+    font-size: clamp(18px, 2.6vw, 30px); font-weight: 800; letter-spacing: .3px; text-align: center;
+    padding: 14px 16px; transform: translateY(-110%); transition: transform .25s ease; }
+  .banner.show { transform: translateY(0); animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { background: #b82727; } }
+  .video.alerting { outline: 4px solid var(--red); outline-offset: -4px; }
+  .counters { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px; }
+  .counter { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .counter .label { color: var(--muted); font-size: 13px; }
+  .counter .value { font-size: 28px; font-weight: 700; margin-top: 2px; }
+  .counter.total { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .counter.total .label { color: #dbe4ff; }
+  .last img { width: 100%; max-height: 260px; object-fit: contain; background: #0e1320; border-radius: 8px; display: block; cursor: pointer; }
+  .noimg { background: #eef0f5; color: var(--muted); border-radius: 8px; min-height: 120px;
+    display: flex; align-items: center; justify-content: center; }
+  dl { margin: 12px 0 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; }
+  dt { color: var(--muted); font-size: 14px; }
+  dd { margin: 0; font-weight: 600; word-break: break-word; }
+  .empty { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .4px; }
+  td img { width: 64px; height: 44px; object-fit: cover; border-radius: 4px; display: block; background: #0e1320; }
+  td a { display: inline-block; }
+  .tablewrap { overflow-x: auto; }
+  td.actions { white-space: nowrap; }
+  td.actions .btn { padding: 5px 10px; font-size: 13px; margin-right: 6px; }
+  .btn.danger:hover, .btn.danger.confirm { border-color: var(--red); color: var(--red); }
+  td select, td input { font: inherit; padding: 4px 6px; border: 1px solid var(--accent); border-radius: 6px; max-width: 160px; }
+  @keyframes flashrow { from { background: #ffd24d; } to { background: transparent; } }
+  tr.flash { animation: flashrow 2.5s ease-out; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: 1fr; }
+    header h1 small { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>ExamGuard IoT<small>Surveillance d'examen</small></h1>
+  <div class="tools">
+    <button id="soundBtn" class="btn" type="button">Activer le son</button>
+    <span id="pill" class="pill">Inconnu</span>
+  </div>
+</header>
+<main>
+  <div class="layout">
+    <section>
+      <div class="video" id="video">
+        <img id="cam" alt="Flux caméra en direct">
+        <div class="offline-box" id="camOff">Caméra hors ligne</div>
+        <div class="banner" id="banner" role="alert"></div>
+      </div>
+    </section>
+    <aside>
+      <section class="panel">
+        <h2>Compteurs</h2>
+        <div class="counters" id="counters"></div>
+      </section>
+      <section class="panel last">
+        <h2>Dernière capture</h2>
+        <div id="last" class="empty">Aucune alerte pour le moment.</div>
+      </section>
+    </aside>
+  </div>
+
+  <section class="panel">
+    <h2>Historique</h2>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Heure</th><th>Objet</th><th>Confiance</th><th>Lieu</th><th>Photo</th><th>Actions</th></tr></thead>
+        <tbody id="history"><tr><td colspan="6" class="empty">Aucune donnée.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+(function () {
+  var NAMES = {
+    "cell phone": "téléphone", "laptop": "ordinateur", "book": "livre",
+    "headphones": "écouteurs", "backpack": "sac"
+  };
+  function fr(n) { return NAMES[n] || n; }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c];
+    });
+  }
+  function pct(c) { return Math.round((Number(c) || 0) * 100) + " %"; }
+  function fmtTime(iso) {
+    if (!iso) return "";
+    var d = new Date(iso);
+    return isNaN(d) ? iso : d.toLocaleString("fr-FR");
+  }
+
+  // ---------- Flux caméra ----------
+  var cam = document.getElementById("cam");
+  var camOff = document.getElementById("camOff");
+  var streamUrl = "http://" + location.hostname + ":8081/stream";
+  function startStream() {
+    cam.classList.remove("hidden");
+    camOff.classList.remove("show");
+    cam.src = streamUrl + "?t=" + Date.now();
+  }
+  cam.addEventListener("error", function () {
+    cam.classList.add("hidden");
+    camOff.classList.add("show");
+    cam.removeAttribute("src");
+    setTimeout(startStream, 3000);
+  });
+  startStream();
+
+  // ---------- Son ----------
+  var audioCtx = null;
+  var soundBtn = document.getElementById("soundBtn");
+  soundBtn.addEventListener("click", function () {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      soundBtn.textContent = "Son activé";
+      soundBtn.classList.add("on");
+      beep();
+    } catch (e) {}
+  });
+  function beep() {
+    if (!audioCtx) return;
+    [0, 0.25, 0.5].forEach(function (delay) {
+      var o = audioCtx.createOscillator();
+      var g = audioCtx.createGain();
+      o.type = "square";
+      o.frequency.value = 880;
+      g.gain.value = 0.12;
+      o.connect(g); g.connect(audioCtx.destination);
+      var t = audioCtx.currentTime + delay;
+      o.start(t); o.stop(t + 0.15);
+    });
+  }
+
+  // ---------- Alerte ----------
+  var banner = document.getElementById("banner");
+  var video = document.getElementById("video");
+  var hideTimer = null;
+  function showAlert(item) {
+    banner.textContent = "ALERTE : " + fr(item.object_name) + " détecté — " + pct(item.confidence);
+    banner.classList.add("show");
+    video.classList.add("alerting");
+    beep();
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () {
+      banner.classList.remove("show");
+      video.classList.remove("alerting");
+    }, 6000);
+  }
+
+  // ---------- Rendu ----------
+  var lastId = null;
+  var firstLoad = true;
+  var countersKey = "";
+  var lastKey = "";
+  var tableKey = "";
+  var editingId = null;
+  var history = [];
+
+  function render(state) {
+    var pill = document.getElementById("pill");
+    var st = state.device && state.device.status;
+    pill.className = "pill " + (st === "online" ? "online" : st === "offline" ? "offline" : "");
+    pill.textContent = st === "online" ? "En ligne" : st === "offline" ? "Hors ligne" : "Inconnu";
+
+    var html = '<div class="counter total"><div class="label">Total</div><div class="value">' +
+      esc(state.total) + '</div></div>';
+    Object.keys(state.counts || {}).forEach(function (k) {
+      html += '<div class="counter"><div class="label">' + esc(fr(k)) + '</div><div class="value">' +
+        esc(state.counts[k]) + '</div></div>';
+    });
+    if (html !== countersKey) {
+      document.getElementById("counters").innerHTML = html;
+      countersKey = html;
+    }
+
+    var latest = state.latest;
+    var isNew = latest && (lastId === null || latest.id > lastId);
+    var key = JSON.stringify(latest);
+    var last = document.getElementById("last");
+    if (latest) {
+      if (key !== lastKey) {
+        last.className = "";
+        last.innerHTML = (latest.image_url
+          ? '<a href="' + esc(latest.image_url) + '" target="_blank" rel="noopener"><img src="' + esc(latest.image_url) + '" alt="Dernière capture"></a>'
+          : '<div class="noimg">Pas de photo</div>') +
+          '<dl><dt>Objet</dt><dd>' + esc(fr(latest.object_name)) + '</dd>' +
+          '<dt>Confiance</dt><dd>' + pct(latest.confidence) + '</dd>' +
+          '<dt>Lieu</dt><dd>' + esc(latest.location) + '</dd>' +
+          '<dt>Heure</dt><dd>' + esc(fmtTime(latest.detected_at)) + '</dd>' +
+          '<dt>Appareil</dt><dd>' + esc(latest.device_id) + '</dd></dl>';
+      }
+    } else {
+      last.className = "empty";
+      last.textContent = "Aucune alerte pour le moment.";
+    }
+    lastKey = key;
+
+    history = state.history || [];
+    if (editingId === null) renderTable();
+
+    if (isNew) {
+      if (!firstLoad) showAlert(latest);
+      lastId = latest.id;
+    }
+    firstLoad = false;
+  }
+
+  // ---------- Historique : modifier / supprimer ----------
+  var tbody = document.getElementById("history");
+  var newest = null;
+
+  function renderTable() {
+    var rows = "";
+    history.forEach(function (r) {
+      var fresh = newest !== null && r.id > newest;
+      var editing = r.id === editingId;
+      var objectCell = esc(fr(r.object_name));
+      var placeCell = esc(r.location);
+      if (editing) {
+        var names = Object.keys(NAMES);
+        if (names.indexOf(r.object_name) < 0) names.push(r.object_name);
+        objectCell = '<select id="editObject">' + names.map(function (n) {
+          return '<option value="' + esc(n) + '"' + (n === r.object_name ? " selected" : "") + ">" + esc(fr(n)) + "</option>";
+        }).join("") + "</select>";
+        placeCell = '<input id="editPlace" value="' + esc(r.location) + '">';
+      }
+      var actions = editing
+        ? '<button class="btn" data-act="save" data-id="' + r.id + '">Enregistrer</button><button class="btn" data-act="cancel">Annuler</button>'
+        : '<button class="btn" data-act="edit" data-id="' + r.id + '">Modifier</button><button class="btn danger" data-act="delete" data-id="' + r.id + '">Supprimer</button>';
+      rows += "<tr" + (fresh ? ' class="flash"' : "") + "><td>" + esc(fmtTime(r.detected_at)) +
+        "</td><td>" + objectCell + "</td><td>" + pct(r.confidence) +
+        "</td><td>" + placeCell + "</td><td>" +
+        (r.image_url ? '<a href="' + esc(r.image_url) + '" target="_blank" rel="noopener"><img loading="lazy" src="' +
+          esc(r.image_url) + '" alt="Capture"></a>' : "") + '</td><td class="actions">' + actions + "</td></tr>";
+    });
+    if (!rows) rows = '<tr><td colspan="6" class="empty">Aucune donnée.</td></tr>';
+    var key = JSON.stringify(history) + editingId;
+    if (key !== tableKey) {
+      tbody.innerHTML = rows;
+      tableKey = key;
+    }
+    if (history.length) newest = Math.max(newest || 0, history[0].id);
+    else if (newest === null) newest = 0;
+  }
+
+  function send(method, id, body) {
+    return fetch("/api/alerts/" + id, {
+      method: method,
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body || {})
+    }).then(function (r) {
+      if (!r.ok) alertText(r.status === 403 ? "Modification possible seulement depuis le PC." : "Échec.");
+      editingId = null;
+      tick();
+    });
+  }
+  function alertText(text) {
+    banner.textContent = text;
+    banner.classList.add("show");
+    setTimeout(function () { banner.classList.remove("show"); }, 4000);
+  }
+
+  tbody.addEventListener("click", function (event) {
+    var button = event.target.closest("button[data-act]");
+    if (!button) return;
+    var act = button.dataset.act;
+    var id = Number(button.dataset.id);
+    if (act === "edit") { editingId = id; renderTable(); }
+    else if (act === "cancel") { editingId = null; renderTable(); }
+    else if (act === "save") {
+      send("PATCH", id, {
+        object_name: document.getElementById("editObject").value,
+        location: document.getElementById("editPlace").value
+      });
+    } else if (act === "delete") {
+      if (button.classList.contains("confirm")) { send("DELETE", id); return; }
+      button.classList.add("confirm");
+      button.textContent = "Confirmer ?";
+      setTimeout(function () {
+        button.classList.remove("confirm");
+        button.textContent = "Supprimer";
+      }, 3000);
+    }
+  });
+
+  function tick() {
+    fetch("/api/state", {cache: "no-store"})
+      .then(function (r) { return r.json(); })
+      .then(render)
+      .catch(function () {
+        var pill = document.getElementById("pill");
+        pill.className = "pill";
+        pill.textContent = "Inconnu";
+      });
+  }
+  tick();
+  setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>
